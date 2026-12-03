@@ -105,6 +105,10 @@ h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.01em}
 .row .num b{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:17px;font-weight:600}
 .row .num small{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
 .row .num small.neg{color:var(--warn);font-weight:600}
+.list li.stoprow{border-top:1px dashed var(--line);background:var(--bg)}
+.row.stop{padding-top:9px;padding-bottom:11px}
+.row.stop .place{font-size:15px;font-weight:400;color:var(--muted)}
+.stp{font-style:normal;color:var(--muted);font-size:.92em}
 .badge{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:2px;background:var(--line);color:var(--muted)}
 .badge.start{background:var(--accent);color:var(--accent-ink)}
 .badge.end{background:var(--ink);color:var(--bg)}
@@ -192,7 +196,7 @@ body{margin:0}
 
 <div class="wrap" id="app">
   <header>
-    <h1>운행일지<small class="ver" id="ver">v19</small></h1>
+    <h1>운행일지<small class="ver" id="ver">v20</small></h1>
     <span class="date" id="today-label"></span>
   </header>
 
@@ -269,7 +273,7 @@ body{margin:0}
       </div>
       <h3>SFA 입력용</h3>
       <div class="btnrow"><button class="btn small primary" id="x-sfax">SFA 입력용 엑셀 저장 (.xlsx)</button><button class="btn small" id="x-sfa">CSV로 저장</button></div>
-      <div class="tip">출발→경유→도착을 구간마다 한 줄씩 나눠 SFA 표와 같은 순서로 저장해요. PC의 SFA입력 매크로가 이 파일을 읽어요. 통행료·주유 같은 경비는 기록을 눌러 「고치기」에서 도착 쪽 기록에 넣어 두세요.</div>
+      <div class="tip">출발→경유→도착을 구간마다 한 줄씩 나눠 SFA 표와 같은 순서로 저장해요. PC의 SFA입력 매크로가 이 파일을 읽어요. 통행료·주유 같은 경비는 기록을 눌러 「고치기」에서 도착 쪽 기록에 넣어 두세요. km 없는 경유지는 SFA의 경유지 칸에 들어가요.</div>
       <div class="tip">CSV는 엑셀에서 바로 열려요. 복사한 표는 엑셀이나 구글 시트에 붙여 넣으면 칸에 맞춰 들어가요.</div>
       <textarea class="copybox" id="copybox" readonly hidden aria-label="복사할 내용"></textarea>
       <h3>백업</h3>
@@ -298,6 +302,7 @@ body{margin:0}
         <label class="field">기타<input type="text" id="e-etc" inputmode="numeric" autocomplete="off"></label>
       </div>
     </div>
+    <label class="field">km 없는 경유지 (이 기록 다음 구간에 들른 곳 · 쉼표로 구분)<input type="text" id="e-stops" autocomplete="off" placeholder="예: 김해휴게소, 식당"></label>
     <div class="preview err" id="e-err" aria-live="polite"></div>
     <div class="btnrow">
       <button type="button" class="btn danger" id="e-del">삭제</button>
@@ -360,6 +365,17 @@ function parseEntry(raw){
   if(!place) return {error:'장소 이름을 앞에 말해 주세요. 예: 금곡역 4만 1230'};
   return {place:place,odo:odo,time:time};
 }
+function parseStop(raw){
+  var s=String(raw||'').replace(/ /g,' ').trim();
+  var m=s.match(/^(경유지|경유|정류지|정차)\s*[:,]?\s*(.*)$/);
+  if(!m) return null;
+  var rest=m[2].replace(/\s*(km|㎞|킬로미터|킬로|키로)\s*$/i,'').trim();
+  var toks=rest.split(/\s+/).filter(Boolean);
+  if(toks.length&&/^[0-9,.만천백십일이삼사오육칠팔구영공]+$/.test(toks[toks.length-1])) return null;
+  if(!rest) return {error:'경유지 이름도 같이 말해 주세요. 예: 경유지 김해휴게소 (계기판 숫자 없이)'};
+  if(rest.length>30) rest=rest.slice(0,30);
+  return {stop:true,place:rest};
+}
 /*PARSER-END*/
 
 (function(){
@@ -370,9 +386,28 @@ var MEMO_KEY='unhaengilji.memo.v1';
 function loadMemos(){try{var m=JSON.parse(localStorage.getItem(MEMO_KEY)||'{}');return m&&typeof m==='object'&&!Array.isArray(m)?m:{};}catch(e){return {};}}
 function saveMemos(){try{localStorage.setItem(MEMO_KEY,JSON.stringify(memos));}catch(e){}}
 function setMemo(key,v){if(String(v).trim()) memos[key]=v; else delete memos[key]; saveMemos();}
+function routeItems(arr){
+  var out=[];
+  arr.forEach(function(r){
+    if(!out.length||out[out.length-1].t!==r.place||out[out.length-1].s) out.push({t:r.place,s:false});
+    (r.stops||[]).forEach(function(x){out.push({t:x,s:true});});
+  });
+  return out;
+}
 function routeText(arr){
-  var out=[]; arr.forEach(function(r){if(!out.length||out[out.length-1]!==r.place) out.push(r.place);});
-  return out.map(esc).join(' \u2192 ');
+  return routeItems(arr).map(function(o){return o.s?'<i class="stp">'+esc(o.t)+'</i>':esc(o.t);}).join(' \u2192 ');
+}
+function routePlain(arr){return routeItems(arr).map(function(o){return o.t;}).join(' \u2192 ');}
+function viaList(arr){
+  var out=[], n=arr.length, i;
+  for(i=0;i<n-1;i++){
+    (arr[i].stops||[]).forEach(function(x){out.push(x);});
+    if(i+1<n-1) out.push(arr[i+1].place);
+  }
+  return out;
+}
+function cleanStops(list){
+  return (list||[]).map(function(x){return String(x).trim();}).filter(function(x){return x;}).slice(0,10).map(function(x){return x.slice(0,30);});
 }
 function viaFormHtml(key){
   return '<form class="viaform" data-via="'+key+'" autocomplete="off"><span class="eyebrow">경유지 추가 (장소와 계기판 숫자)</span>'+
@@ -450,7 +485,10 @@ function entriesHtml(arr){
     return '<li><button type="button" class="row" data-id="'+esc(r.id)+'" aria-label="'+esc(label+' '+r.place+' '+r.odo+'킬로, 고치기')+'">'+
       '<span class="t">'+hhmm(r.ts)+'</span>'+
       '<span><span class="place">'+esc(r.place)+'</span><span class="badge '+role+'">'+label+'</span>'+(bad[r.id]?'<span class="badge warn">시간 확인</span>':'')+'</span>'+
-      '<span class="num"><b>'+fmt(r.odo)+'</b>'+segHtml+'</span></button></li>';
+      '<span class="num"><b>'+fmt(r.odo)+'</b>'+segHtml+'</span></button></li>'+
+      (r.stops&&r.stops.length?'<li class="stoprow"><button type="button" class="row stop" data-id="'+esc(r.id)+'" aria-label="'+esc('km 없는 경유지 '+r.stops.join(', ')+', 고치기')+'">'+
+        '<span class="t">\u21b3</span><span><span class="place">경유 \u00b7 '+r.stops.map(esc).join(', ')+'</span><span class="badge">'+(i===arr.length-1?'다음 구간 \u00b7 ':'')+'km 없음</span></span>'+
+        '<span class="num"><small>&nbsp;</small></span></button></li>':'');
   }).join('')+'</ul>';
 }
 
@@ -508,7 +546,7 @@ function renderChips(){
     var p=records[i].place;
     if(!seen[p]){seen[p]=1;out.push(p);}
   }
-  $('#chips').innerHTML=out.map(function(p){return '<button type="button" class="chip" data-place="'+esc(p)+'">'+esc(p)+'</button>';}).join('');
+  $('#chips').innerHTML='<button type="button" class="chip" data-prefix="경유지">+ 경유지(km 없음)</button>'+out.map(function(p){return '<button type="button" class="chip" data-place="'+esc(p)+'">'+esc(p)+'</button>';}).join('');
   var all={}, opts='';
   records.forEach(function(r){all[r.place]=1;});
   Object.keys(all).forEach(function(p){opts+='<option value="'+esc(p)+'"></option>';});
@@ -555,8 +593,28 @@ function applyCost(pc){
     if(old) rec.cost=old; else delete rec.cost; persist(); renderAll();
   });
 }
+function lastOfToday(){var a=groupDays(records)[dkey(Date.now())]||[];return a.length?a[a.length-1]:null;}
+function addStop(ps){
+  if(ps.error){toast(ps.error);return;}
+  var rec=lastOfToday();
+  if(!rec){toast('km 없는 경유지는 출발 기록이 있어야 넣을 수 있어요. 먼저 출발 장소와 계기판을 기록해 주세요.');return;}
+  var old=rec.stops?rec.stops.slice():null;
+  rec.stops=(rec.stops||[]).concat([ps.place]).slice(0,10); persist();
+  $('#entry').value=''; finalText=''; renderAll();
+  toast('경유지를 넣었어요 \u00b7 '+rec.place+' 다음 구간 \u00b7 '+ps.place,'되돌리기',function(){
+    if(old) rec.stops=old; else delete rec.stops; persist(); renderAll();
+  });
+}
 function updatePreview(){
-  var v=$('#entry').value, p=parseEntry(v), box=$('#preview'), btn=$('#save-btn'), pc=parseCost(v);
+  var v=$('#entry').value, p=parseEntry(v), box=$('#preview'), btn=$('#save-btn'), pc=parseCost(v), ps=parseStop(v);
+  if(ps){
+    if(ps.error){box.className='preview err';box.textContent=ps.error;btn.disabled=true;return;}
+    var lt=lastOfToday();
+    if(!lt){box.className='preview err';box.textContent='km 없는 경유지는 출발 기록이 있어야 넣을 수 있어요.';btn.disabled=true;return;}
+    box.className='preview ok';
+    box.innerHTML='경유지 <b>'+esc(ps.place)+'</b> (km 없음) \u2192 \''+esc(lt.place)+'\' 다음 구간에 넣어요';
+    btn.disabled=false;return;
+  }
   if(pc){
     if(pc.error){box.className='preview err';box.textContent=pc.error;btn.disabled=true;return;}
     var ta=groupDays(records)[dkey(Date.now())]||[];
@@ -605,6 +663,8 @@ function commit(p,mode){
 }
 $('#entry-form').addEventListener('submit',function(e){
   e.preventDefault();
+  var ps0=parseStop($('#entry').value);
+  if(ps0){addStop(ps0);return;}
   var pc=parseCost($('#entry').value);
   if(pc){applyCost(pc);return;}
   var p=parseEntry($('#entry').value);
@@ -612,8 +672,8 @@ $('#entry-form').addEventListener('submit',function(e){
 });
 $('#entry').addEventListener('input',function(){finalText=this.value;updatePreview();});
 $('#chips').addEventListener('click',function(e){
-  var b=e.target.closest('[data-place]'); if(!b) return;
-  var inp=$('#entry'); inp.value=b.getAttribute('data-place')+' '; finalText=inp.value; updatePreview(); inp.focus();
+  var b=e.target.closest('[data-place],[data-prefix]'); if(!b) return;
+  var inp=$('#entry'); inp.value=(b.getAttribute('data-prefix')||b.getAttribute('data-place'))+' '; finalText=inp.value; updatePreview(); inp.focus();
 });
 
 /* ---------- 알림 ---------- */
@@ -654,7 +714,7 @@ $('#today-list').addEventListener('click',function(e){
 function openEdit(id){
   var r=records.filter(function(x){return x.id===id;})[0]; if(!r) return;
   editId=id; delArmed=false;
-  $('#e-place').value=r.place; $('#e-odo').value=r.odo; $('#e-time').value=localInput(r.ts);
+  $('#e-stops').value=(r.stops||[]).join(', '); $('#e-place').value=r.place; $('#e-odo').value=r.odo; $('#e-time').value=localInput(r.ts);
   var c=r.cost||{}; ['fuel','toll','park','etc'].forEach(function(k){$('#e-'+k).value=c[k]||'';});
   var dayArr=groupDays(records)[dkey(r.ts)]||[]; $('#e-costs').hidden=!!(dayArr.length&&dayArr[0].id===id);
   $('#e-err').textContent=''; $('#e-del').textContent='삭제';
@@ -677,7 +737,8 @@ $('#edit-form').addEventListener('submit',function(e){
   var cost={}, bad=false;
   ['fuel','toll','park','etc'].forEach(function(k){var t=$('#e-'+k).value.trim(); if(!t) return; var n=evalNum(t); if(!isFinite(n)||n<0){bad=true;return;} if(n>0) cost[k]=n;});
   if(bad){$('#e-err').textContent='경비는 숫자로 입력해 주세요.';return;}
-  records.forEach(function(r){if(r.id===editId){r.place=place;r.odo=odo;r.ts=ts; if(Object.keys(cost).length) r.cost=cost; else delete r.cost;}});
+  var stops=cleanStops($('#e-stops').value.split(/[,，、\n]+/));
+  records.forEach(function(r){if(r.id===editId){r.place=place;r.odo=odo;r.ts=ts; if(Object.keys(cost).length) r.cost=cost; else delete r.cost; if(stops.length) r.stops=stops; else delete r.stops;}});
   persist(); closeEdit(); renderAll(); toast('고쳤어요.');
 });
 
@@ -689,16 +750,16 @@ function summaryRows(){
   var rows=[['날짜','요일','출발지','경유지','도착지','출발 계기판(km)','도착 계기판(km)','주행거리(km)','출발 시각','도착 시각','메모']];
   monthDays().forEach(function(d){
     var s=d.st;
-    rows.push([d.key,wd(d.key),s.first.place,s.vias.map(function(v){return v.place;}).join(' / '),s.two?s.last.place:'',s.first.odo,s.two?s.last.odo:'',s.two?s.total:'',hhmm(s.first.ts),s.two?hhmm(s.last.ts):'',memos[d.key]||'']);
+    rows.push([d.key,wd(d.key),s.first.place,viaList(d.arr).join(' / '),s.two?s.last.place:'',s.first.odo,s.two?s.last.odo:'',s.two?s.total:'',hhmm(s.first.ts),s.two?hhmm(s.last.ts):'',memos[d.key]||'']);
   });
   return rows;
 }
 function detailRows(){
-  var rows=[['날짜','순번','구분','시간','장소','계기판(km)','구간 거리(km)']];
+  var rows=[['날짜','순번','구분','시간','장소','계기판(km)','구간 거리(km)','km 없는 경유지(이 기록 다음 구간)']];
   monthDays().forEach(function(d){
     d.arr.forEach(function(r,i){
       var role=i===0?'출발':(i===d.arr.length-1?'도착':'경유');
-      rows.push([d.key,i+1,role,hhmm(r.ts),r.place,r.odo,i>0?r.odo-d.arr[i-1].odo:'']);
+      rows.push([d.key,i+1,role,hhmm(r.ts),r.place,r.odo,i>0?r.odo-d.arr[i-1].odo:'',(r.stops||[]).join(' / ')]);
     });
   });
   return rows;
@@ -708,7 +769,7 @@ function sfaRows(){
   monthDays().forEach(function(d){
     for(var i=1;i<d.arr.length;i++){
       var a=d.arr[i-1], b=d.arr[i], c=b.cost||{};
-      rows.push([d.key,a.place,'',b.place,a.odo,b.odo,b.odo-a.odo,c.fuel||'',c.toll||'',c.park||'',c.etc||'']);
+      rows.push([d.key,a.place,(a.stops||[]).join(' / '),b.place,a.odo,b.odo,b.odo-a.odo,c.fuel||'',c.toll||'',c.park||'',c.etc||'']);
     }
   });
   return rows;
@@ -813,7 +874,7 @@ $('#b-file').addEventListener('change',function(){
         if(!validRec(r)) return;
         var k=r.ts+'|'+r.odo+'|'+r.place;
         if(have[k]) return;
-        have[k]=1; var nr={id:r.id||newId(),ts:r.ts,odo:r.odo,place:r.place}; if(r.cost&&typeof r.cost==='object') nr.cost=r.cost; records.push(nr); added++;
+        have[k]=1; var nr={id:r.id||newId(),ts:r.ts,odo:r.odo,place:r.place}; if(r.cost&&typeof r.cost==='object') nr.cost=r.cost; if(Array.isArray(r.stops)&&cleanStops(r.stops).length) nr.stops=cleanStops(r.stops); records.push(nr); added++;
       });
       var madded=0;
       if(j&&j.memos&&typeof j.memos==='object'){Object.keys(j.memos).forEach(function(k){if(!memos[k]&&String(j.memos[k]).trim()){memos[k]=String(j.memos[k]);madded++;}}); saveMemos();}
@@ -835,6 +896,13 @@ try{var ws=parseFloat(localStorage.getItem('unhaengilji.wait')); if(ws>0) waitSe
 function scheduleAuto(){
   clearTimeout(autoTimer);
   autoTimer=setTimeout(function(){
+    var ps1=parseStop(finalText);
+    if(ps1){
+      if(dict&&dict.active()) dict.stop();
+      stopListen();
+      addStop(ps1);
+      return;
+    }
     var pc=parseCost(finalText);
     if(pc){
       if(dict&&dict.active()) dict.stop();
@@ -860,7 +928,7 @@ function initDictation(){
     window.claude.use('dictation').then(function(d){
       if(!d) return;
       dict=d;
-      $('#mic-tip').textContent='말하기를 누르고 띵 소리가 난 뒤에 「금곡역 4만 1230」처럼 한 번에 말하세요. 숫자가 빠지면 한 번 더 띵 소리가 나고 숫자만 말하면 돼요. 경비는 「주차비 3천원」처럼 말하면 오늘 마지막 구간에 들어가요.';
+      $('#mic-tip').textContent='말하기를 누르고 띵 소리가 난 뒤에 「금곡역 4만 1230」처럼 한 번에 말하세요. 숫자가 빠지면 한 번 더 띵 소리가 나고 숫자만 말하면 돼요. 경비는 「주차비 3천원」처럼 말하면 오늘 마지막 구간에 들어가요. 계기판 없는 경유지는 「경유지 김해휴게소」처럼 숫자 없이 말해요.';
       d.onState(function(e){setMic(e.state==='listening'||e.state==='starting');});
       d.onPartial(function(e){ $('#entry').value=(finalText+' '+e.text).trim(); updatePreview(); });
       d.onFinal(function(e){ finalText=(finalText+e.text).trim(); $('#entry').value=finalText; updatePreview(); scheduleAuto(); });
@@ -910,7 +978,7 @@ function beginRec(){
       keyboardMicHint(e.error==='not-allowed'||e.error==='service-not-allowed'?'이 화면에서는 마이크를 쓸 수 없어요.':'음성 인식이 안 됐어요.');
     };
     rec.onend=function(){
-      var was=wantListen, cur=$('#entry').value.trim(), p=parseEntry(cur), pcmd=parseCost(cur);
+      var was=wantListen, cur=$('#entry').value.trim(), p=parseEntry(cur), pcmd=parseCost(cur)||parseStop(cur);
       if(was&&cur&&!p.place&&!pcmd&&restarts<2){
         restarts++; finalText=cur;
         $('#mic-label').textContent='띵 소리 뒤에 숫자를 말하세요';
@@ -947,6 +1015,7 @@ $('#log-list').addEventListener('input',function(e){var t=e.target.closest('[dat
 $('#log-list').addEventListener('input',function(e){
   var inp=e.target.closest('.via-in'); if(!inp) return;
   var f=inp.closest('[data-via]'), pv=f.querySelector('.via-pv'), p=parseEntry(inp.value);
+  if(parseStop(inp.value)){pv.className='preview via-pv err';pv.textContent='km 없는 경유지는 위 기록을 눌러 「km 없는 경유지」 칸에 넣어 주세요.';return;}
   if(p.empty){pv.className='preview via-pv';pv.textContent='';return;}
   if(p.error){pv.className='preview via-pv err';pv.textContent=p.error;return;}
   var note=viaRangeNote(f.getAttribute('data-via'),p);
@@ -957,6 +1026,7 @@ $('#log-list').addEventListener('submit',function(e){
   var f=e.target.closest('[data-via]'); if(!f) return;
   e.preventDefault();
   var key=f.getAttribute('data-via'), inp=f.querySelector('.via-in'), pv=f.querySelector('.via-pv'), p=parseEntry(inp.value);
+  if(parseStop(inp.value)){pv.className='preview via-pv err';pv.textContent='km 없는 경유지는 위 기록을 눌러 「km 없는 경유지」 칸에 넣어 주세요.';return;}
   if(!p.place){pv.className='preview via-pv err';pv.textContent=p.error||'장소와 계기판 숫자를 입력해 주세요. 예: 광림테크 233612';return;}
   var note=viaRangeNote(key,p);
   var rec={id:newId(),ts:viaTs(key,p),place:p.place,odo:p.odo};
@@ -1021,13 +1091,13 @@ function runSearch(){
   var hits=[];
   Object.keys(keys).sort().reverse().forEach(function(k){
     var arr=groups[k]||[], memo=memos[k]||'';
-    var hay=(memo+' '+arr.map(function(r){return r.place;}).join(' ')).toLowerCase();
+    var hay=(memo+' '+arr.map(function(r){return r.place+' '+(r.stops||[]).join(' ');}).join(' ')).toLowerCase();
     if(terms.every(function(t){return hay.indexOf(t)>=0;})) hits.push({key:k,arr:arr,memo:memo});
   });
   if(!hits.length){host.innerHTML='<div class="empty"><span>‘'+esc(q)+'’ 에 맞는 기록이 없어요.</span></div>';return;}
   host.innerHTML='<div class="scount">'+hits.length+'일 찾았어요 · 누르면 그 날짜로 이동해요</div><ul class="days">'+hits.map(function(h){
     var p=h.key.split('-'), arr=h.arr;
-    var route=arr.length?hl(routeText(arr),terms):'<span>기록 없음</span>';
+    var route=arr.length?hl(routePlain(arr),terms):'<span>기록 없음</span>';
     var km=arr.length>1?fmt(arr[arr.length-1].odo-arr[0].odo):'-';
     var mm=h.memo.trim()?'<small class="mm">메모 '+hl(memoSnippet(h.memo,terms),terms)+'</small>':'';
     return '<li><button type="button" class="dayrow" data-sday="'+h.key+'">'+
@@ -1079,7 +1149,7 @@ memos=loadMemos();
 renderAll();
 initDictation();
 try{if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(function(){});}catch(e){}
-if(SR){$('#mic-tip').textContent='말하기를 누르고 띵 소리가 난 뒤에 「금곡역 4만 1230」처럼 한 번에 말하세요. 숫자가 빠지면 한 번 더 띵 소리가 나고 숫자만 말하면 돼요. 경비는 「주차비 3천원」처럼 말하면 오늘 마지막 구간에 들어가요.';}
+if(SR){$('#mic-tip').textContent='말하기를 누르고 띵 소리가 난 뒤에 「금곡역 4만 1230」처럼 한 번에 말하세요. 숫자가 빠지면 한 번 더 띵 소리가 나고 숫자만 말하면 돼요. 경비는 「주차비 3천원」처럼 말하면 오늘 마지막 구간에 들어가요. 계기판 없는 경유지는 「경유지 김해휴게소」처럼 숫자 없이 말해요.';}
 document.addEventListener('visibilitychange',function(){if(!document.hidden){renderToday();renderRemind();}});
 setInterval(renderRemind,60000);
 renderRemind();
